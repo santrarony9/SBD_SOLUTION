@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PricingService } from '../pricing/pricing.service';
 
 @Injectable()
 export class StoreService {
   constructor(
     private prisma: PrismaService,
     private redis: RedisService,
+    private pricingService: PricingService,
   ) {}
 
   async upsertSetting(key: string, value: any) {
@@ -20,6 +22,9 @@ export class StoreService {
     });
 
     await this.redis.del(`setting:${key}`);
+    if (key === 'making_charge_tiers') {
+      await this.pricingService.invalidateCache();
+    }
     return setting;
   }
 

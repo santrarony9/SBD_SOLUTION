@@ -16,7 +16,10 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
     const { formatPrice: globalFormatPrice } = useCurrency();
     const { config, isFestiveActive } = useFestive();
 
-    const subtotal = items.reduce((acc, item) => acc + ((item.product?.pricing?.finalPrice || item.product?.price || 0) * item.quantity), 0);
+    const getUnitPrice = (item: any) =>
+        item.calculatedPrice ?? item.product?.pricing?.finalPrice ?? item.product?.price ?? 0;
+
+    const subtotal = items.reduce((acc, item) => acc + (getUnitPrice(item) * item.quantity), 0);
     const totalAfterDiscount = Math.max(0, subtotal - festiveDiscount);
 
     return (
@@ -118,7 +121,7 @@ export default function CartDrawer({ isOpen, onClose }: { isOpen: boolean; onClo
                                                     </button>
                                                 </div>
                                                 <p className="text-sm font-sans font-medium text-brand-gold">
-                                                    {globalFormatPrice((item.product?.pricing?.finalPrice || item.product?.price || 0) * item.quantity)}
+                                                    {globalFormatPrice(getUnitPrice(item) * item.quantity)}
                                                 </p>
                                             </div>
                                         </div>

@@ -1,13 +1,17 @@
 'use client';
 
 import { useCart } from '@/context/CartContext';
-import { formatPrice } from '@/lib/utils';
+import { useCurrency } from '@/context/CurrencyContext';
 import { normalizeImageUrl } from '@/lib/api';
 import Link from 'next/link';
 import Image from 'next/image';
 
 export default function CartPage() {
     const { items, cartTotal, removeFromCart, updateQuantity, clearCart, isLoading } = useCart();
+    const { formatPrice: globalFormatPrice } = useCurrency();
+
+    const getUnitPrice = (item: any) =>
+        item.calculatedPrice ?? item.product?.pricing?.finalPrice ?? item.product?.price ?? 0;
 
     if (isLoading) {
         return (
@@ -115,14 +119,14 @@ export default function CartPage() {
                                 {/* Price */}
                                 <div className="col-span-2 text-right hidden md:block">
                                     <p className="text-sm text-gray-500">
-                                        ₹{item.calculatedPrice ? formatPrice(item.calculatedPrice) : 'N/A'}
+                                        {globalFormatPrice(getUnitPrice(item))}
                                     </p>
                                 </div>
 
                                 {/* Total & Remove Actions */}
                                 <div className="col-span-2 text-right w-full md:w-auto flex flex-col items-end justify-between h-full">
                                     <p className="text-lg font-sans text-brand-navy">
-                                        ₹{item.calculatedPrice ? formatPrice(item.calculatedPrice * item.quantity) : 'N/A'}
+                                        {globalFormatPrice(getUnitPrice(item) * item.quantity)}
                                     </p>
                                     <button
                                         onClick={() => removeFromCart(item.id)}
@@ -156,20 +160,20 @@ export default function CartPage() {
                                 <div className="space-y-4 mb-8 relative z-10">
                                     <div className="flex justify-between text-sm text-gray-600">
                                         <span>Subtotal</span>
-                                        <span className="font-mono font-sans">₹{formatPrice(cartTotal)}</span>
+                                        <span className="font-mono font-sans">{globalFormatPrice(cartTotal)}</span>
                                     </div>
                                     <div className="flex justify-between text-sm text-gray-600">
                                         <span>Shipping</span>
                                         <span className="text-brand-navy font-bold uppercase text-xs tracking-wider">Complimentary</span>
                                     </div>
                                     <div className="flex justify-between text-sm text-gray-600">
-                                        <span>Taxes (Estimated)</span>
-                                        <span className="text-[10px] italic">Calculated at checkout</span>
+                                        <span>Taxes</span>
+                                        <span className="text-[10px] italic">Included (3% GST)</span>
                                     </div>
 
                                     <div className="border-t border-brand-charcoal/10 pt-6 mt-6 flex justify-between items-baseline">
                                         <span className="text-sm font-bold uppercase tracking-widest text-brand-navy">Total</span>
-                                        <span className="text-3xl font-sans text-brand-navy">₹{formatPrice(cartTotal)}</span>
+                                        <span className="text-3xl font-sans text-brand-navy">{globalFormatPrice(cartTotal)}</span>
                                     </div>
                                 </div>
 

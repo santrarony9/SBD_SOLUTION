@@ -98,7 +98,10 @@ export default function AdminAddProduct({ isOpen, onClose, onSuccess, initialDat
         if (!rates) return;
 
         const goldRate = rates.goldRates.find((r: any) => r.purity === parseInt(formData.goldPurity))?.pricePer10g || 0;
-        const diamondRate = rates.diamondRates.find((r: any) => r.clarity === formData.diamondClarity)?.pricePerCarat || 0;
+        const targetColor = formData.diamondColor || 'EF';
+        const diamondRate = rates.diamondRates.find(
+            (r: any) => (r.color || 'EF') === targetColor && r.clarity === formData.diamondClarity
+        )?.pricePerCarat || 0;
 
         const goldValue = (goldRate / 10) * (parseFloat(formData.goldWeight) || 0);
         const diamondValue = diamondRate * (parseFloat(formData.diamondCarat) || 0);
@@ -147,7 +150,7 @@ export default function AdminAddProduct({ isOpen, onClose, onSuccess, initialDat
         // GST
         const gstCharge = rates.charges?.find((c: any) => c.name.toUpperCase().includes('GST'));
         const taxable = subTotal + makingCharges + otherCharges;
-        const gst = gstCharge ? (taxable * gstCharge.amount) / 100 : (taxable * 3) / 100;
+        const gst = (gstCharge && gstCharge.type === 'PERCENTAGE') ? (taxable * gstCharge.amount) / 100 : 0;
 
         setCalculatedPricing({
             goldValue,

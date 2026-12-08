@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useComparison } from '@/context/ComparisonContext';
-import { fetchAPI } from '@/lib/api';
-import { formatPrice } from '@/lib/utils';
+import { fetchAPI, normalizeImageUrl } from '@/lib/api';
+import { useCurrency } from '@/context/CurrencyContext';
 import { PiX, PiShoppingBag } from 'react-icons/pi';
 import { useCart } from '@/context/CartContext';
 
@@ -29,6 +29,7 @@ export default function ComparePage() {
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(true);
     const { addToCart } = useCart();
+    const { formatPrice: globalFormatPrice } = useCurrency();
 
     useEffect(() => {
         async function loadProducts() {
@@ -121,7 +122,7 @@ export default function ComparePage() {
                                 <div className="h-64 p-6 border-b border-brand-gold/10 flex flex-col items-center">
                                     <div className="relative w-full h-40 mb-4">
                                         <Image
-                                            src={p.images[0] || '/placeholder.jpg'}
+                                            src={normalizeImageUrl(p.images?.[0], '/placeholder.jpg')}
                                             alt={p.name}
                                             fill
                                             className="object-contain"
@@ -135,7 +136,7 @@ export default function ComparePage() {
                                 </div>
 
                                 <div className="p-4 border-b border-brand-gold/10 text-sm font-sans font-bold text-center text-brand-gold">
-                                    ₹{formatPrice(p.pricing?.finalPrice || 0)}
+                                    {globalFormatPrice(p.pricing?.finalPrice || 0)}
                                 </div>
                                 <div className="p-4 border-b border-brand-gold/10 text-sm text-center text-brand-navy">
                                     {p.goldPurity}K

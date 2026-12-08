@@ -1,19 +1,88 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { ApplyOn } from '@prisma/client';
+
+export interface CachedRatesData {
+  goldRates: any[];
+  diamondRates: any[];
+  charges: any[];
+  makingTiers: any;
+  parsedTiers: any[];
+  goldRateMap: Map<number, number>;
+  diamondRateMap: Map<string, number>;
+  fetchedAt: number;
+}
 
 @Injectable()
 export class PricingService {
   private readonly logger = new Logger(PricingService.name);
 
   // Simple in-memory cache to prevent N+1 DB calls
-  private cachedRates: any = null;
+  private cachedRates: CachedRatesData | null = null;
   private lastFetch: number = 0;
   private readonly CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private redis: RedisService,
+  ) {}
 
-  private async getLatestRates() {
+  async invalidateCache() {
+    this.cachedRates = null;
+    this.lastFetch = 0;
+    try {
+      await this.redis.delByPattern('products:*');
+    } catch (error) {
+      this.logger.warn('Failed to clear Redis product cache', error);
+    }
+    this.logger.log('Invalidated pricing rate cache and product Redis cache');
+  }
+
+  private buildRatesData(
+    goldRates: any[],
+    diamondRates: any[],
+    charges: any[],
+    makingTiers: any,
+    fetchedAt: number,
+  ): CachedRatesData {
+    let parsedTiers: any[] = [];
+    if (makingTiers?.isActive !== false && makingTiers?.value) {
+      try {
+        parsedTiers =
+          typeof makingTiers.value === 'string'
+            ? JSON.parse(makingTiers.value)
+            : (makingTiers.value as unknown as any[]);
+        if (!Array.isArray(parsedTiers)) parsedTiers = [];
+      } catch (e) {
+        this.logger.error('Error parsing making charge tiers', e);
+        parsedTiers = [];
+      }
+    }
+
+    const goldRateMap = new Map<number, number>(
+      goldRates.map((r) => [r.purity, r.pricePer10g]),
+    );
+    const diamondRateMap = new Map<string, number>(
+      diamondRates.map((r) => [
+        `${r.color || 'EF'}_${r.clarity}`,
+        r.pricePerCarat,
+      ]),
+    );
+
+    return {
+      goldRates,
+      diamondRates,
+      charges,
+      makingTiers,
+      parsedTiers,
+      goldRateMap,
+      diamondRateMap,
+      fetchedAt,
+    };
+  }
+
+  async getLatestRates(): Promise<CachedRatesData> {
     const now = Date.now();
     if (this.cachedRates && now - this.lastFetch < this.CACHE_TTL) {
       return this.cachedRates;
@@ -31,65 +100,85 @@ export class PricingService {
         ],
       );
 
-      this.cachedRates = { goldRates, diamondRates, charges, makingTiers };
+      this.cachedRates = this.buildRatesData(
+        goldRates,
+        diamondRates,
+        charges,
+        makingTiers,
+        now,
+      );
       this.lastFetch = now;
       this.logger.log('Refreshed Gold/Diamond rates and charges cache');
       return this.cachedRates;
     } catch (error) {
       this.logger.error('Failed to fetch rates for cache', error);
       return (
-        this.cachedRates || {
-          goldRates: [],
-          diamondRates: [],
-          charges: [],
-          makingTiers: null,
-        }
+        this.cachedRates ||
+        this.buildRatesData([], [], [], null, now)
       );
     }
   }
 
-  async calculateProductPrice(product: any) {
+  computeProductPrice(product: any, rates: CachedRatesData) {
+    if (!product) return null;
     try {
-      // 1. Get rates from cache (Prevents 4 DB calls per item)
-      const { goldRates, diamondRates, charges, makingTiers } =
-        await this.getLatestRates();
+      const goldWeight = Number(product.goldWeight) || 0;
+      const diamondCarat = Number(product.diamondCarat) || 0;
+      const diamondColor = product.diamondColor || 'EF';
 
-      const goldRate = goldRates.find((p) => p.purity === product.goldPurity);
-      const diamondRate = diamondRates.find(
-        (p) => p.clarity === product.diamondClarity && p.color === (product.diamondColor || 'EF'),
-      );
+      const goldPricePer10g = rates.goldRateMap.get(product.goldPurity) || 0;
+      const diamondPricePerCarat =
+        rates.diamondRateMap.get(`${diamondColor}_${product.diamondClarity}`) ||
+        0;
 
-      // Defaults if rates missing
-      const goldPricePer10g = goldRate?.pricePer10g || 0;
-      const diamondPricePerCarat = diamondRate?.pricePerCarat || 0;
-
-      // 2. Calculate Components
-      const goldValue = (goldPricePer10g / 10) * product.goldWeight;
-      const diamondValue = diamondPricePerCarat * product.diamondCarat;
-
-      // 3. Calculate Other Charges
+      // 1. Calculate Material Components
+      const goldValue = (goldPricePer10g / 10) * goldWeight;
+      const diamondValue = diamondPricePerCarat * diamondCarat;
       const subTotal = goldValue + diamondValue;
-      let otherCharges = 0;
 
-      for (const charge of charges) {
-        if (
-          charge.name.toUpperCase().includes('GST') ||
-          charge.name.toLowerCase().includes('making')
-        )
-          continue;
+      // 2. Calculate Tiered Making Charges (with legacy Making charge fallback)
+      let makingCharges = 0;
+      const tiers = rates.parsedTiers;
+      let activeTier: any = null;
+
+      if (tiers.length > 0) {
+        activeTier = tiers.find((t) => t.id === '3g_plus');
+        if (goldWeight >= 0 && goldWeight < 1)
+          activeTier = tiers.find((t) => t.id === '0_1g');
+        else if (goldWeight >= 1 && goldWeight < 2)
+          activeTier = tiers.find((t) => t.id === '1_2g');
+        else if (goldWeight >= 2 && goldWeight < 3)
+          activeTier = tiers.find((t) => t.id === '2_3g');
+
+        if (activeTier) {
+          if (activeTier.type === 'FLAT') {
+            makingCharges = Number(activeTier.amount) || 0;
+          } else if (activeTier.type === 'PER_GRAM') {
+            makingCharges = (Number(activeTier.amount) || 0) * goldWeight;
+          } else if (activeTier.type === 'PERCENTAGE') {
+            makingCharges = (goldValue * (Number(activeTier.amount) || 0)) / 100;
+          }
+        }
+      }
+
+      // 3. Calculate Other Charges (and legacy making charge if no active tier)
+      let otherCharges = 0;
+      for (const charge of rates.charges) {
+        if (charge.name.toUpperCase().includes('GST')) continue;
+        const isMaking = charge.name.toLowerCase().includes('making');
+        if (activeTier && isMaking) continue;
 
         let chargeAmount = 0;
-
         if (
           charge.type === 'PER_GRAM' &&
           charge.applyOn === ApplyOn.GOLD_VALUE
         ) {
-          chargeAmount = charge.amount * product.goldWeight;
+          chargeAmount = charge.amount * goldWeight;
         } else if (
           charge.type === 'PER_CARAT' &&
           charge.applyOn === ApplyOn.DIAMOND_VALUE
         ) {
-          chargeAmount = charge.amount * product.diamondCarat;
+          chargeAmount = charge.amount * diamondCarat;
         } else if (charge.type === 'FLAT') {
           chargeAmount = charge.amount;
         } else if (charge.type === 'PERCENTAGE') {
@@ -101,54 +190,14 @@ export class PricingService {
             chargeAmount = (subTotal * charge.amount) / 100;
         }
 
-        otherCharges += chargeAmount;
+        if (isMaking) makingCharges += chargeAmount;
+        else otherCharges += chargeAmount;
       }
 
-      // 4. Calculate Tiered Making Charges
-      let makingCharges = 0;
-      if (makingTiers) {
-        try {
-          const tiers = JSON.parse(makingTiers.value);
-          let activeTier = tiers.find((t) => t.id === '3g_plus');
-
-          const weight = product.goldWeight || 0;
-          if (weight >= 0 && weight < 1)
-            activeTier = tiers.find((t) => t.id === '0_1g');
-          else if (weight >= 1 && weight < 2)
-            activeTier = tiers.find((t) => t.id === '1_2g');
-          else if (weight >= 2 && weight < 3)
-            activeTier = tiers.find((t) => t.id === '2_3g');
-
-          if (activeTier) {
-            if (activeTier.type === 'FLAT') {
-              makingCharges = Number(activeTier.amount);
-            } else if (activeTier.type === 'PER_GRAM') {
-              makingCharges = Number(activeTier.amount) * weight;
-            } else if (activeTier.type === 'PERCENTAGE') {
-              makingCharges = (goldValue * Number(activeTier.amount)) / 100;
-            }
-          }
-        } catch (e) {
-          this.logger.error('Error parsing making charge tiers', e);
-        }
-      } else {
-        const legacyMakingCharge = charges.find((c) =>
-          c.name.toLowerCase().includes('making'),
-        );
-        if (legacyMakingCharge) {
-          if (legacyMakingCharge.type === 'FLAT')
-            makingCharges = legacyMakingCharge.amount;
-          else if (legacyMakingCharge.type === 'PERCENTAGE')
-            makingCharges = (goldValue * legacyMakingCharge.amount) / 100;
-          else if (legacyMakingCharge.type === 'PER_GRAM')
-            makingCharges = legacyMakingCharge.amount * product.goldWeight;
-        }
-      }
-
+      // 4. Calculate GST
       let gst = 0;
       const taxableAmount = subTotal + makingCharges + otherCharges;
-
-      const gstCharge = charges.find((c) =>
+      const gstCharge = rates.charges.find((c) =>
         c.name.toUpperCase().includes('GST'),
       );
       if (gstCharge && gstCharge.type === 'PERCENTAGE') {
@@ -158,7 +207,7 @@ export class PricingService {
       const finalPrice = taxableAmount + gst;
 
       return {
-        validAsOf: new Date(this.lastFetch),
+        validAsOf: new Date(rates.fetchedAt || Date.now()),
         goldRate: goldPricePer10g,
         diamondRate: diamondPricePerCarat,
         components: {
@@ -174,5 +223,10 @@ export class PricingService {
       this.logger.error('Error calculating price:', error);
       return null;
     }
+  }
+
+  async calculateProductPrice(product: any) {
+    const rates = await this.getLatestRates();
+    return this.computeProductPrice(product, rates);
   }
 }

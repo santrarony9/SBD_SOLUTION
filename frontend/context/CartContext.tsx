@@ -86,7 +86,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }, [user, token]);
 
     const calculateLocalTotal = (currentItems: CartItem[]) => {
-        const total = currentItems.reduce((sum, item) => sum + ((item.product?.price || 0) * item.quantity), 0);
+        const total = currentItems.reduce((sum, item) => {
+            const price = item.calculatedPrice ?? item.product?.pricing?.finalPrice ?? item.product?.price ?? 0;
+            return sum + (price * item.quantity);
+        }, 0);
         setCartTotal(total);
     };
 
@@ -154,21 +157,23 @@ export function CartProvider({ children }: { children: ReactNode }) {
             try {
                 const product = await fetchAPI(`/products/${productId}`);
                 if (product) {
+                    const unitPrice = product.pricing?.finalPrice || product.price || 0;
                     const newItem: CartItem = {
                         id: Math.random().toString(36).substr(2, 9),
                         productId: product.id,
                         quantity,
+                        calculatedPrice: unitPrice,
                         product: {
                             id: product.id,
                             name: product.name,
-                            price: product.pricing?.finalPrice || product.price || 0,
+                            price: unitPrice,
                             images: product.images,
                             slug: product.slug,
                             category: product.category,
                             goldPurity: product.goldPurity,
                             diamondCarat: product.diamondCarat,
                             pricing: {
-                                finalPrice: product.pricing?.finalPrice || product.price || 0
+                                finalPrice: unitPrice
                             }
                         }
                     };
@@ -225,7 +230,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         );
         setItems(newItems);
         const total = newItems.reduce((sum, item) => {
-            const price = item.calculatedPrice || item.product?.price || 0;
+            const price = item.calculatedPrice ?? item.product?.pricing?.finalPrice ?? item.product?.price ?? 0;
             return sum + (price * item.quantity);
         }, 0);
         setCartTotal(total);

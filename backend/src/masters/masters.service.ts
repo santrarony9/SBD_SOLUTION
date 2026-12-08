@@ -1,10 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { PricingService } from '../pricing/pricing.service';
 import { ChargeType, ApplyOn } from '@prisma/client';
 
 @Injectable()
 export class MastersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private pricingService: PricingService,
+  ) {}
 
   // -----------------------
   // GOLD PRICE
@@ -14,11 +18,13 @@ export class MastersService {
   }
 
   async updateGoldPrice(purity: number, pricePer10g: number) {
-    return this.prisma.goldPrice.upsert({
+    const updated = await this.prisma.goldPrice.upsert({
       where: { purity },
       update: { pricePer10g },
       create: { purity, pricePer10g },
     });
+    await this.pricingService.invalidateCache();
+    return updated;
   }
 
   // -----------------------
@@ -29,11 +35,13 @@ export class MastersService {
   }
 
   async updateDiamondPrice(color: string, clarity: string, pricePerCarat: number) {
-    return this.prisma.diamondPrice.upsert({
+    const updated = await this.prisma.diamondPrice.upsert({
       where: { color_clarity: { color, clarity } },
       update: { pricePerCarat },
       create: { color, clarity, pricePerCarat },
     });
+    await this.pricingService.invalidateCache();
+    return updated;
   }
 
   // -----------------------
@@ -52,7 +60,7 @@ export class MastersService {
       applyOn?: ApplyOn;
     },
   ) {
-    return this.prisma.charge.upsert({
+    const updated = await this.prisma.charge.upsert({
       where: { name },
       update: data,
       create: {
@@ -63,5 +71,7 @@ export class MastersService {
         isActive: data.isActive !== undefined ? data.isActive : true,
       },
     });
+    await this.pricingService.invalidateCache();
+    return updated;
   }
 }

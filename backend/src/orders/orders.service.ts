@@ -67,10 +67,9 @@ export class OrdersService {
       }
     }
 
-    // 2. Calculate Totals (Re-verify)
+    // 2. Calculate Totals (Re-verify; cart.cartTotal is already GST-inclusive)
     const totalAmount = cart.cartTotal;
-    const taxRate = 0.03;
-    const taxAmount = totalAmount * taxRate;
+    const taxAmount = Number(((totalAmount * 3) / 103).toFixed(2));
 
     // 3. Create Order
     const order = await this.prisma.order.create({

@@ -1,13 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { PrismaService } from '../prisma/prisma.service';
+import { PricingService } from '../pricing/pricing.service';
 
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
   private genAI: GoogleGenerativeAI;
 
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private pricingService: PricingService,
+  ) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       this.logger.error('GEMINI_API_KEY is not set');
@@ -248,33 +252,19 @@ export class ChatService {
 
     if (products.length === 0) return 'No specific products found.';
 
-    // lightweight price calculation
+    // Exact price calculation via PricingService
     try {
-      // Fetch live rates - ideally cached or batched, but okay for low volume chat
-      // We fetch the first matching rate for simplicity in this context
-      const [goldRates, diamondRates] = await Promise.all([
-        this.prisma.goldPrice.findMany(),
-        this.prisma.diamondPrice.findMany(),
-      ]);
+      const rates = await this.pricingService.getLatestRates();
 
       const enriched = products.map((p) => {
-        const gRate =
-          goldRates.find((r) => r.purity === p.goldPurity)?.pricePer10g || 0;
-        const dRate =
-          diamondRates.find((r) => r.clarity === p.diamondClarity)
-            ?.pricePerCarat || 0;
-
-        const goldVal = (gRate / 10) * p.goldWeight;
-        const diamondVal = dRate * p.diamondCarat;
-
-        // Approximate charges (Making + GST) ~ 20% overhead for estimation
-        const estimatedPrice = (goldVal + diamondVal) * 1.25;
-        const formattedPrice =
-          Math.round(estimatedPrice).toLocaleString('en-IN');
+        const pricing = this.pricingService.computeProductPrice(p, rates);
+        const formattedPrice = Math.round(
+          pricing?.finalPrice || 0,
+        ).toLocaleString('en-IN');
 
         const auraTag = p.isYouthTarget ? '[SBD AURA EXCLUSIVE] ' : '';
 
-        return `- ${auraTag}${p.name} (~₹${formattedPrice}) | ${p.goldPurity}K Gold, ${p.diamondCarat}ct Diamond (${p.diamondClarity}, ${p.diamondColor || 'N/A'}, ${p.diamondCut || 'N/A'}) | [Link: /product/${p.slug}]`;
+        return `- ${auraTag}${p.name} (₹${formattedPrice}) | ${p.goldPurity}K Gold, ${p.diamondCarat}ct Diamond (${p.diamondClarity}, ${p.diamondColor || 'N/A'}, ${p.diamondCut || 'N/A'}) | [Link: /product/${p.slug}]`;
       });
 
       return enriched.join('\n');

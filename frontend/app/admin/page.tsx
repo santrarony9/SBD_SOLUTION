@@ -301,6 +301,7 @@ export default function AdminDashboard() {
                                                                 <div className="flex items-center justify-end gap-2 group-hover:scale-105 transition-transform origin-right">
                                                                     <span className="text-gray-400 text-xs font-light">₹</span>
                                                                     <input
+                                                                        key={`${purity}-${rate?.pricePer10g ?? 0}`}
                                                                         type="number"
                                                                         className={`w-32 bg-gray-50 border border-gray-200 rounded px-2 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''
                                                                             }`}
@@ -361,6 +362,7 @@ export default function AdminDashboard() {
                                                                         <div className="flex items-center justify-end gap-1 group-hover:scale-105 transition-transform">
                                                                             <span className="text-gray-400 text-[10px] font-light">₹</span>
                                                                             <input
+                                                                                key={`${color}-${clarity}-${rate?.pricePerCarat ?? 0}`}
                                                                                 type="number"
                                                                                 className={`w-20 bg-gray-50 border border-gray-200 rounded px-1 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal text-xs ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''}`}
                                                                                 defaultValue={rate?.pricePerCarat || 0}
@@ -424,6 +426,7 @@ export default function AdminDashboard() {
                                                         </td>
                                                         <td className="px-6 py-4">
                                                             <select
+                                                                key={`${chargeName}-type-${charge?.type || 'FLAT'}`}
                                                                 className="bg-white border border-gray-200 rounded px-3 py-1.5 focus:border-brand-gold outline-none text-xs w-full transition-all text-brand-charcoal disabled:opacity-50"
                                                                 defaultValue={charge?.type || 'FLAT'}
                                                                 onChange={(e) => updateCharge(chargeName, { type: e.target.value })}
@@ -436,6 +439,7 @@ export default function AdminDashboard() {
                                                         <td className="px-6 py-4 text-right">
                                                             <div className="inline-flex items-center gap-2">
                                                                 <input
+                                                                    key={`${chargeName}-amount-${charge?.amount ?? 0}`}
                                                                     type="number"
                                                                     className="w-24 bg-white border border-gray-200 rounded px-3 py-1.5 text-right outline-none font-mono font-bold text-brand-charcoal focus:border-brand-gold focus:ring-1 focus:ring-brand-gold transition-all disabled:opacity-50"
                                                                     defaultValue={charge?.amount || 0}

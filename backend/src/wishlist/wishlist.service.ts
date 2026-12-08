@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { PricingService } from '../pricing/pricing.service';
 
 @Injectable()
 export class WishlistService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private pricingService: PricingService,
+  ) {}
 
   async toggleWishlist(userId: string, productId: string) {
     const existing = await this.prisma.wishlist.findUnique({
@@ -30,11 +34,27 @@ export class WishlistService {
   }
 
   async getWishlist(userId: string) {
-    return this.prisma.wishlist.findMany({
+    const items = await this.prisma.wishlist.findMany({
       where: { userId },
       include: {
         product: true,
       },
     });
+
+    if (items.length === 0) return [];
+
+    const rates = await this.pricingService.getLatestRates();
+    return items.map((item) => ({
+      ...item,
+      product: item.product
+        ? {
+            ...item.product,
+            pricing: this.pricingService.computeProductPrice(
+              item.product,
+              rates,
+            ),
+          }
+        : null,
+    }));
   }
 }

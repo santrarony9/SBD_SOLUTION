@@ -336,6 +336,10 @@ export class InvoiceService {
 
     const prefix = isReversal ? '-' : '';
     const subtotalPosition = position + 20;
+    const grandTotal = order.totalAmount || 0;
+    const taxAmount = Number(((grandTotal * 3) / 103).toFixed(2));
+    const taxableSubtotal = Number((grandTotal - taxAmount).toFixed(2));
+
     this.generateTableRow(
       doc,
       subtotalPosition,
@@ -343,12 +347,9 @@ export class InvoiceService {
       '',
       '',
       '',
-      'Subtotal',
-      `${prefix}₹${order.totalAmount.toLocaleString()}`,
+      'Taxable Value',
+      `${prefix}₹${taxableSubtotal.toLocaleString()}`,
     );
-
-    const taxAmount = order.taxAmount || order.totalAmount * 0.03;
-    const totalWithTax = order.totalAmount + taxAmount;
 
     const cgst = order.cgstAmount || taxAmount / 2;
     const sgst = order.sgstAmount || taxAmount / 2;
@@ -362,7 +363,7 @@ export class InvoiceService {
         '',
         '',
         '',
-        'IGST',
+        'IGST (3%)',
         `${prefix}₹${igst.toFixed(2)}`,
       );
     } else {
@@ -373,7 +374,7 @@ export class InvoiceService {
         '',
         '',
         '',
-        'CGST',
+        'CGST (1.5%)',
         `${prefix}₹${cgst.toFixed(2)}`,
       );
       this.generateTableRow(
@@ -383,7 +384,7 @@ export class InvoiceService {
         '',
         '',
         '',
-        'SGST',
+        'SGST (1.5%)',
         `${prefix}₹${sgst.toFixed(2)}`,
       );
     }
@@ -399,7 +400,7 @@ export class InvoiceService {
       '',
       '',
       isReversal ? 'Total Refund' : 'Grand Total',
-      `${prefix}₹${totalWithTax.toLocaleString()}`,
+      `${prefix}₹${grandTotal.toLocaleString()}`,
     );
   }
 
@@ -408,7 +409,7 @@ export class InvoiceService {
     try {
       amountWords =
         'RUPEES ' +
-        this.numberToWords(Math.round((order.totalAmount || 0) * 1.03)) +
+        this.numberToWords(Math.round(order.totalAmount || 0)) +
         ' ONLY';
     } catch (e) {
       amountWords = `RUPEES MATH ERROR`;

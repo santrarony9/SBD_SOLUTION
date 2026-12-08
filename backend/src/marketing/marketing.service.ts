@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { ApplyOn } from '@prisma/client';
 import { ProductsService } from '../products/products.service';
+import { PricingService } from '../pricing/pricing.service';
 
 @Injectable()
 export class MarketingService {
@@ -12,6 +12,7 @@ export class MarketingService {
   constructor(
     private prisma: PrismaService,
     private productsService: ProductsService,
+    private pricingService: PricingService,
   ) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (apiKey) {
@@ -107,22 +108,15 @@ export class MarketingService {
           goldPurity: true,
           goldWeight: true,
           diamondClarity: true,
+          diamondColor: true,
           diamondCarat: true,
         },
       });
 
       if (products.length === 0) return [];
 
-      // 2. Fetch Pricing Standards
-      const goldRates = await this.prisma.goldPrice.findMany({
-        where: { isActive: true },
-      });
-      const diamondRates = await this.prisma.diamondPrice.findMany({
-        where: { isActive: true },
-      });
-      const charges = await this.prisma.charge.findMany({
-        where: { isActive: true },
-      });
+      // 2. Fetch Pricing Standards via PricingService
+      const rates = await this.pricingService.getLatestRates();
 
       // 3. Filter by Budget
       let minPrice = 0;
@@ -139,41 +133,24 @@ export class MarketingService {
         minPrice = 100000;
       }
 
-      const candidates = products
-        .filter((product) => {
-          // Calculate Price
-          const goldRate =
-            goldRates.find((r) => r.purity === product.goldPurity)
-              ?.pricePer10g || 0;
-          const diamondRate =
-            diamondRates.find((r) => r.clarity === product.diamondClarity)
-              ?.pricePerCarat || 0;
+      const pricedProducts = products.map((product) => {
+        const pricing = this.pricingService.computeProductPrice(product, rates);
+        return {
+          ...product,
+          pricing,
+          price: Math.round(pricing?.finalPrice || 0),
+        };
+      });
 
-          const goldValue = (goldRate / 10) * product.goldWeight;
-          const diamondValue = diamondRate * product.diamondCarat;
-          const subTotal = goldValue + diamondValue;
-
-          // Simple Charge estimation for filter (ignoring complex rules for speed)
-          // Assuming ~20% overhead for making + GST as rough guide if exact calc too heavy
-          // But let's try to be somewhat accurate
-          let overhead = 0;
-          charges.forEach((charge) => {
-            if (charge.type === 'FLAT') overhead += charge.amount;
-            else if (
-              charge.type === 'PERCENTAGE' &&
-              charge.applyOn === ApplyOn.SUBTOTAL
-            )
-              overhead += (subTotal * charge.amount) / 100;
-          });
-
-          const estimatedPrice = subTotal + overhead;
-          return estimatedPrice >= minPrice && estimatedPrice <= maxPrice;
-        })
+      const candidates = pricedProducts
+        .filter(
+          (product) => product.price >= minPrice && product.price <= maxPrice,
+        )
         .slice(0, 20); // Take top 20 fits
 
       if (candidates.length === 0) {
-        // Return random 3 if no matches
-        return products.slice(0, 3).map((c) => ({
+        // Return first 3 with exact pricing if no budget matches
+        return pricedProducts.slice(0, 3).map((c) => ({
           ...c,
           imageUrl: c.images[0],
           matchReason: 'A beautiful choice from our collection.',
@@ -216,29 +193,8 @@ export class MarketingService {
             const product = candidates.find((c) => c.id === rec.id);
             if (!product) return null;
 
-            // Calculate Price again for exact return
-            const goldRate =
-              goldRates.find((r) => r.purity === product.goldPurity)
-                ?.pricePer10g || 0;
-            const diamondRate =
-              diamondRates.find((r) => r.clarity === product.diamondClarity)
-                ?.pricePerCarat || 0;
-            const subTotal =
-              (goldRate / 10) * product.goldWeight +
-              diamondRate * product.diamondCarat;
-            let overhead = 0;
-            charges.forEach((charge) => {
-              if (charge.type === 'FLAT') overhead += charge.amount;
-              else if (
-                charge.type === 'PERCENTAGE' &&
-                charge.applyOn === ApplyOn.SUBTOTAL
-              )
-                overhead += (subTotal * charge.amount) / 100;
-            });
-
             return {
               ...product,
-              price: Math.round(subTotal + overhead),
               imageUrl: product.images[0],
               matchReason: rec.matchReason,
             };
@@ -246,22 +202,11 @@ export class MarketingService {
           .filter(Boolean);
       }
 
-      return candidates.slice(0, 3).map((c) => {
-        // Return basic estimate if AI fails
-        const goldRate =
-          goldRates.find((r) => r.purity === c.goldPurity)?.pricePer10g || 0;
-        const diamondRate =
-          diamondRates.find((r) => r.clarity === c.diamondClarity)
-            ?.pricePerCarat || 0;
-        const subTotal =
-          (goldRate / 10) * c.goldWeight + diamondRate * c.diamondCarat;
-        return {
-          ...c,
-          price: Math.round(subTotal * 1.2),
-          imageUrl: c.images[0],
-          matchReason: 'Selected based on your preferences.',
-        };
-      });
+      return candidates.slice(0, 3).map((c) => ({
+        ...c,
+        imageUrl: c.images[0],
+        matchReason: 'Selected based on your preferences.',
+      }));
     } catch (error) {
       this.logger.error('Gift Recommendation Error', error);
       return [];

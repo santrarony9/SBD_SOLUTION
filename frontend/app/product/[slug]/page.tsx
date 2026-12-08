@@ -261,8 +261,8 @@ export default function ProductDetailPage() {
         "offers": {
             "@type": "Offer",
             "url": `https://sparkbluediamond.com/product/${slug}`,
-            "priceCurrency": currency || "INR",
-            "price": product.pricing?.finalPrice || 0,
+            "priceCurrency": "INR",
+            "price": Math.round(product.pricing?.finalPrice || 0),
             "availability": "https://schema.org/InStock",
             "itemCondition": "https://schema.org/NewCondition"
         },

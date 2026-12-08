@@ -2,9 +2,10 @@ import { Module } from '@nestjs/common';
 import { WishlistService } from './wishlist.service';
 import { WishlistController } from './wishlist.controller';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PricingModule } from '../pricing/pricing.module';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, PricingModule],
   controllers: [WishlistController],
   providers: [WishlistService],
   exports: [WishlistService],

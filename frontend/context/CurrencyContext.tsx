@@ -58,23 +58,26 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
     };
 
     const formatPrice = (amount: number) => {
-        if (!isMounted) return ''; // Avoid hydration flicker
+        const safeAmount = Number(amount);
+        const validAmount = Number.isFinite(safeAmount) ? safeAmount : 0;
 
-        const rate = exchangeRates[currency];
-        const convertedAmount = amount * rate;
+        // Before mount, render in default 'INR' so SSR and initial hydration match without blank prices
+        const activeCurrency = isMounted ? currency : 'INR';
+        const rate = exchangeRates[activeCurrency];
+        const convertedAmount = validAmount * rate;
 
-        const symbol = currencySymbols[currency];
-        const locale = currencyLocales[currency];
+        const symbol = currencySymbols[activeCurrency];
+        const locale = currencyLocales[activeCurrency];
 
         // Decimals for USD/EUR/GBP/AED, no decimals for INR (standard luxury practice)
-        const decimals = currency === 'INR' ? 0 : 2;
+        const decimals = activeCurrency === 'INR' ? 0 : 2;
 
         const formattedAmount = convertedAmount.toLocaleString(locale, {
             minimumFractionDigits: decimals,
             maximumFractionDigits: decimals
         });
 
-        if (currency === 'AED') {
+        if (activeCurrency === 'AED') {
             return `${formattedAmount} ${symbol}`;
         }
 

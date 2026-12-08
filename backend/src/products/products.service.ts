@@ -1,11 +1,8 @@
 import { Injectable, NotFoundException, HttpException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { ApplyOn } from '@prisma/client';
-// DTOs would normally be defined in a separate file, defining inline for brevity or need to create them.
-
 import { GoogleGenerativeAI } from '@google/generative-ai';
-
 import { RedisService } from '../redis/redis.service';
+import { PricingService } from '../pricing/pricing.service';
 
 @Injectable()
 export class ProductsService {
@@ -14,6 +11,7 @@ export class ProductsService {
   constructor(
     private prisma: PrismaService,
     private redis: RedisService,
+    private pricingService: PricingService,
   ) {
     const productKey =
       process.env.GEMINI_PRODUCT_API_KEY || process.env.GEMINI_API_KEY;
@@ -221,54 +219,16 @@ export class ProductsService {
 
     if (products.length === 0) return [];
 
-    // 2. Batch fetch global rates to solve N+1 Problem
-    const [goldRates, diamondRates, charges, tieredData] = await Promise.all([
-      this.prisma.goldPrice.findMany(),
-      this.prisma.diamondPrice.findMany(),
-      this.prisma.charge.findMany({ where: { isActive: true } }),
-      this.prisma.storeSetting.findUnique({
-        where: { key: 'making_charge_tiers' },
-      }),
-    ]);
-
-    let makingChargeTiers: any[] = [];
-    if (tieredData?.value) {
-      try {
-        makingChargeTiers =
-          typeof tieredData.value === 'string'
-            ? JSON.parse(tieredData.value)
-            : (tieredData.value as unknown as any[]);
-      } catch (e) {
-        console.error(
-          '[ProductsService] Error parsing making charge tiers:',
-          e,
-        );
-      }
-    }
-
-    const goldRateMap = new Map<number, number>(
-      goldRates.map((r) => [r.purity, r.pricePer10g]),
-    );
-    const diamondRateMap = new Map<string, number>(
-      diamondRates.map((r) => [`${r.color}_${r.clarity}`, r.pricePerCarat]),
-    );
+    // 2. Batch fetch global rates via PricingService (cached & single source of truth)
+    const rates = await this.pricingService.getLatestRates();
 
     // 3. Enrich products using cached rates
-    const enriched = products.map((product) => {
-      const goldPricePer10g = goldRateMap.get(product.goldPurity) || 0;
-      const diamondPricePerCarat =
-        diamondRateMap.get(`${product.diamondColor || 'EF'}_${product.diamondClarity}`) || 0;
-
-      return this.normalizeImageUrls(
-        this.calculatePricing(
-          product,
-          goldPricePer10g,
-          diamondPricePerCarat,
-          charges,
-          makingChargeTiers,
-        ),
-      );
-    });
+    const enriched = products.map((product) =>
+      this.normalizeImageUrls({
+        ...product,
+        pricing: this.pricingService.computeProductPrice(product, rates),
+      }),
+    );
 
     // 4. Client-side price filtering (since pricing is dynamic)
     let result = enriched;
@@ -308,146 +268,15 @@ export class ProductsService {
 
     if (!product) throw new NotFoundException('Product not found');
 
-    // Fetch rates for single enrichment
-    const goldRate = await this.prisma.goldPrice.findUnique({
-      where: { purity: product.goldPurity },
-    });
-    const diamondRate = await this.prisma.diamondPrice.findUnique({
-      where: { color_clarity: { color: product.diamondColor || 'EF', clarity: product.diamondClarity } },
-    });
-    const charges = await this.prisma.charge.findMany({
-      where: { isActive: true },
-    });
-    const tieredData = await this.prisma.storeSetting.findUnique({
-      where: { key: 'making_charge_tiers' },
-    });
-    let makingChargeTiers: any[] = [];
-    if (tieredData?.value) {
-      try {
-        makingChargeTiers =
-          typeof tieredData.value === 'string'
-            ? JSON.parse(tieredData.value)
-            : (tieredData.value as unknown as any[]);
-      } catch (e) {
-        console.error(
-          '[ProductsService] Error parsing making charge tiers for single product:',
-          e,
-        );
-      }
-    }
+    // Fetch rates via PricingService (cached & consistent with cart/checkout)
+    const pricing = await this.pricingService.calculateProductPrice(product);
 
-    const result = this.normalizeImageUrls(
-      this.calculatePricing(
-        product,
-        goldRate?.pricePer10g || 0,
-        diamondRate?.pricePerCarat || 0,
-        charges,
-        makingChargeTiers,
-      ),
-    );
+    const result = this.normalizeImageUrls({
+      ...product,
+      pricing,
+    });
     await this.redis.set(cacheKey, JSON.stringify(result), 600); // 10 mins cache
     return result;
-  }
-
-  // ------------------------------------------
-  // OPTIMIZED PRICING LOGIC (Pure Function style)
-  // ------------------------------------------
-  private calculatePricing(
-    product: any,
-    goldRate: number,
-    diamondRate: number,
-    charges: any[],
-    makingChargeTiers: any[] = [],
-  ) {
-    try {
-      const goldValue = (goldRate / 10) * product.goldWeight;
-      const diamondValue = diamondRate * product.diamondCarat;
-      const subTotal = goldValue + diamondValue;
-
-      let makingCharges = 0;
-      let otherCharges = 0;
-
-      // 1. Apply Tiered Making Charges first if tiers exist
-      const weight = product.goldWeight || 0;
-      let activeTier = makingChargeTiers.find((t: any) => t.id === '3g_plus');
-      if (weight >= 0 && weight < 1)
-        activeTier = makingChargeTiers.find((t: any) => t.id === '0_1g');
-      else if (weight >= 1 && weight < 2)
-        activeTier = makingChargeTiers.find((t: any) => t.id === '1_2g');
-      else if (weight >= 2 && weight < 3)
-        activeTier = makingChargeTiers.find((t: any) => t.id === '2_3g');
-
-      if (activeTier) {
-        if (activeTier.type === 'FLAT')
-          makingCharges = Number(activeTier.amount);
-        else if (activeTier.type === 'PER_GRAM')
-          makingCharges = Number(activeTier.amount) * weight;
-        else if (activeTier.type === 'PERCENTAGE')
-          makingCharges = (goldValue * Number(activeTier.amount)) / 100;
-      }
-
-      // 2. Apply other charges (legacy making charges are skipped if tiers handled them)
-      for (const charge of charges) {
-        if (charge.name.toUpperCase().includes('GST')) continue;
-
-        // If tiered making is active, skip legacy making charges to avoid double charging
-        if (activeTier && charge.name.toLowerCase().includes('making'))
-          continue;
-
-        let amt = 0;
-        if (charge.type === 'PER_GRAM' && charge.applyOn === ApplyOn.GOLD_VALUE)
-          amt = charge.amount * product.goldWeight;
-        else if (
-          charge.type === 'PER_CARAT' &&
-          charge.applyOn === ApplyOn.DIAMOND_VALUE
-        )
-          amt = charge.amount * product.diamondCarat;
-        else if (charge.type === 'FLAT') amt = charge.amount;
-        else if (charge.type === 'PERCENTAGE') {
-          if (charge.applyOn === ApplyOn.GOLD_VALUE)
-            amt = (goldValue * charge.amount) / 100;
-          else if (charge.applyOn === ApplyOn.DIAMOND_VALUE)
-            amt = (diamondValue * charge.amount) / 100;
-          else if (charge.applyOn === ApplyOn.SUBTOTAL)
-            amt = (subTotal * charge.amount) / 100;
-        }
-
-        if (charge.name.toLowerCase().includes('making')) makingCharges += amt;
-        else otherCharges += amt;
-      }
-
-      const taxable = subTotal + makingCharges + otherCharges;
-      const gstCharge = charges.find((c) =>
-        c.name.toUpperCase().includes('GST'),
-      );
-      const gst =
-        gstCharge && gstCharge.type === 'PERCENTAGE'
-          ? (taxable * gstCharge.amount) / 100
-          : (taxable * 3) / 100;
-
-      return {
-        ...product,
-        pricing: {
-          validAsOf: new Date(),
-          goldRate,
-          diamondRate,
-          components: {
-            goldValue,
-            diamondValue,
-            makingCharges,
-            otherCharges,
-            gst,
-          },
-          finalPrice: taxable + gst,
-        },
-      };
-    } catch (e: any) {
-      console.error(
-        `[ProductsService] Pricing calculation failed for product ${product?.id || 'unknown'}: `,
-        e.message,
-      );
-      return { ...product, pricing: null };
-    }
   }
 
   private normalizeImageUrls(product: any) {

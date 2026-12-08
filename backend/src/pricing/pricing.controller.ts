@@ -13,8 +13,12 @@ export class PricingController {
   @Get('rates')
   @UseGuards(JwtAuthGuard)
   async getRates() {
-    const goldRates = await this.prisma.goldPrice.findMany();
-    const diamondRates = await this.prisma.diamondPrice.findMany();
+    const goldRates = await this.prisma.goldPrice.findMany({
+      where: { isActive: true },
+    });
+    const diamondRates = await this.prisma.diamondPrice.findMany({
+      where: { isActive: true },
+    });
     const makingChargeTierSetting = await this.prisma.storeSetting.findUnique({
       where: { key: 'making_charge_tiers' },
     });
@@ -25,9 +29,11 @@ export class PricingController {
     return {
       goldRates,
       diamondRates,
-      makingChargeTiers: makingChargeTierSetting
-        ? JSON.parse(makingChargeTierSetting.value)
-        : [],
+      makingChargeTiers:
+        makingChargeTierSetting?.isActive !== false &&
+        makingChargeTierSetting?.value
+          ? JSON.parse(makingChargeTierSetting.value)
+          : [],
       charges,
     };
   }

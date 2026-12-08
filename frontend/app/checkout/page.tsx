@@ -104,8 +104,9 @@ export default function CheckoutPage() {
 
     const discountAmount = festiveDiscount + couponDiscount;
     const finalTotal = Math.max(0, cartTotal - discountAmount);
-    const taxAmount = showGST ? finalTotal * 0.03 : 0;
-    const grandTotalINR = finalTotal + taxAmount;
+    // Product prices already include 3% GST; do not charge GST a second time
+    const includedGst = Number(((finalTotal * 3) / 103).toFixed(2));
+    const grandTotalINR = finalTotal;
 
     // Converted totals for order creation
     const conversionRate = exchangeRates[currency];
@@ -333,7 +334,7 @@ export default function CheckoutPage() {
                                                     <p className="text-[11px] font-serif italic text-brand-navy line-clamp-1">{item.product?.name || 'Exquisite Piece'}</p>
                                                     <p className="text-[9px] text-gray-400 uppercase tracking-widest mt-1">Quantity: {item.quantity}</p>
                                                 </div>
-                                                <p className="text-xs font-sans font-medium text-brand-navy">{globalFormatPrice((item.product?.pricing?.finalPrice || item.product?.price || 0) * item.quantity)}</p>
+                                                <p className="text-xs font-sans font-medium text-brand-navy">{globalFormatPrice((item.calculatedPrice ?? item.product?.pricing?.finalPrice ?? item.product?.price ?? 0) * item.quantity)}</p>
                                             </motion.div>
                                         ))}
                                     </div>
@@ -399,10 +400,10 @@ export default function CheckoutPage() {
                                                 <span className="text-brand-gold font-black">Complimentary</span>
                                             </div>
 
-                                            {taxAmount > 0 && (
+                                            {includedGst > 0 && (
                                                 <div className="flex justify-between text-[10px] uppercase tracking-widest text-gray-500">
-                                                    <span>GST (3%)</span>
-                                                    <span className="font-sans text-brand-navy">{globalFormatPrice(taxAmount)}</span>
+                                                    <span>Incl. GST (3%)</span>
+                                                    <span className="font-sans text-brand-navy">{globalFormatPrice(includedGst)}</span>
                                                 </div>
                                             )}
 
