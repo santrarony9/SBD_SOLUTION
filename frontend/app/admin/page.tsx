@@ -36,6 +36,7 @@ export default function AdminDashboard() {
     const [customPurities, setCustomPurities] = useState<number[]>([]);
     const [customClarities, setCustomClarities] = useState<string[]>([]);
     const [customColors, setCustomColors] = useState<string[]>([]);
+    const [catalogProducts, setCatalogProducts] = useState<any[]>([]);
 
     // Product Modal State
     const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -51,15 +52,19 @@ export default function AdminDashboard() {
 
     const loadMasters = async () => {
         try {
-            const [gold, diamond, allCharges, storedTiers] = await Promise.all([
+            const [gold, diamond, allCharges, storedTiers, prods] = await Promise.all([
                 fetchAPI('/masters/gold'),
                 fetchAPI('/masters/diamond'),
                 fetchAPI('/masters/charges'),
-                fetchAPI('/store/settings/making_charge_tiers')
+                fetchAPI('/store/settings/making_charge_tiers'),
+                fetchAPI('/products').catch(() => [])
             ]);
             setGoldRates(gold || []);
             setDiamondRates(diamond || []);
             setCharges(allCharges || []);
+            if (Array.isArray(prods)) {
+                setCatalogProducts(prods);
+            }
 
             if (storedTiers?.value) {
                 try {
@@ -77,7 +82,8 @@ export default function AdminDashboard() {
         loadMasters();
     }, []);
 
-    const updateGoldRate = async (purity: number, price: number) => {
+    const updateGoldRate = async (purity: number, price: number, previousPrice: number = 0) => {
+        if (!Number.isFinite(price) || price === previousPrice) return;
         try {
             await fetchAPI(`/masters/gold/${purity}`, {
                 method: 'PUT',
@@ -90,7 +96,8 @@ export default function AdminDashboard() {
         }
     };
 
-    const updateDiamondPrice = async (color: string, clarity: string, price: number) => {
+    const updateDiamondPrice = async (color: string, clarity: string, price: number, previousPrice: number = 0) => {
+        if (!Number.isFinite(price) || price === previousPrice) return;
         try {
             await fetchAPI(`/masters/diamond/${color}/${clarity}`, {
                 method: 'PUT',
@@ -137,6 +144,43 @@ export default function AdminDashboard() {
     const allPurities = Array.from(new Set([9, 14, 16, 18, 22, 24, ...goldRates.map(r => r.purity), ...customPurities])).sort((a, b) => a - b);
     const allClarities = Array.from(new Set(['VVS1', 'VVS2', 'VS1', 'VS2', 'SI1', 'SI2', 'I1', ...diamondRates.map(r => r.clarity), ...customClarities]));
     const allColors = Array.from(new Set(['EF', 'FG', 'GH', 'HI', 'IJ', ...diamondRates.map(r => r.color), ...customColors])).sort();
+
+    // Compute which product color+clarity and gold purity combinations are currently missing a live rate (> 0)
+    const resolveRateForCombo = (color: string, clarity: string) => {
+        const col = (color || 'EF').trim().toUpperCase();
+        const cl = (clarity || '').trim().toUpperCase();
+        const fallbacks = [cl];
+        if (cl.startsWith('VVS')) fallbacks.push('VVS');
+        else if (cl.startsWith('VS')) fallbacks.push('VS', 'VS-SI', 'VSSI');
+        else if (cl.startsWith('SI')) fallbacks.push('SI', 'VS-SI', 'VSSI');
+
+        for (const f of fallbacks) {
+            const match = diamondRates.find(
+                r => (r.color || 'EF').trim().toUpperCase() === col && (r.clarity || '').trim().toUpperCase() === f && r.pricePerCarat > 0
+            );
+            if (match) return match.pricePerCarat;
+        }
+        return 0;
+    };
+
+    const missingDiamondMap = new Map<string, { color: string; clarity: string; count: number }>();
+    const missingGoldSet = new Set<number>();
+    catalogProducts.forEach((p: any) => {
+        if ((p.goldWeight || 0) > 0) {
+            const gRate = goldRates.find(r => r.purity === p.goldPurity)?.pricePer10g || 0;
+            if (gRate <= 0) missingGoldSet.add(p.goldPurity);
+        }
+        if ((p.diamondCarat || 0) > 0 && p.diamondClarity) {
+            const col = (p.diamondColor || 'EF').trim().toUpperCase();
+            const cl = p.diamondClarity.trim().toUpperCase();
+            if (resolveRateForCombo(col, cl) <= 0) {
+                const key = `${col}_${cl}`;
+                const existing = missingDiamondMap.get(key);
+                missingDiamondMap.set(key, { color: col, clarity: cl, count: (existing?.count || 0) + 1 });
+            }
+        }
+    });
+    const missingDiamondCombos = Array.from(missingDiamondMap.values()).sort((a, b) => b.count - a.count);
 
     return (
         <AdminGuard>
@@ -276,6 +320,30 @@ export default function AdminDashboard() {
                             )}
 
                             {/* Precious Metals & Stones Masters */}
+                            {(missingDiamondCombos.length > 0 || missingGoldSet.size > 0) && (
+                                <div className="bg-amber-50 border border-amber-200 rounded-lg p-5 shadow-sm">
+                                    <p className="text-xs font-bold uppercase tracking-widest text-amber-800 mb-2">
+                                        Action Needed: Missing Rates Affecting Active Products
+                                    </p>
+                                    {missingGoldSet.size > 0 && (
+                                        <p className="text-xs text-amber-900 mb-1">
+                                            Missing Gold Purity rates: <span className="font-mono font-bold">{Array.from(missingGoldSet).map(p => `${p}K`).join(', ')}</span>
+                                        </p>
+                                    )}
+                                    {missingDiamondCombos.length > 0 && (
+                                        <p className="text-xs text-amber-900">
+                                            Missing Diamond Color &amp; Clarity cells (highlighted in amber below):{' '}
+                                            <span className="font-mono font-bold">
+                                                {missingDiamondCombos.map(c => `${c.color} ${c.clarity} (${c.count})`).join(', ')}
+                                            </span>
+                                        </p>
+                                    )}
+                                    <p className="text-[11px] text-amber-700 mt-2">
+                                        Tip: Type a rate and press Enter or click outside the cell to save. Products use the exact color &amp; clarity shown above (or a combined grade like VS-SI for VS1/VS2/SI1/SI2).
+                                    </p>
+                                </div>
+                            )}
+
                             <div className="bg-white rounded-lg shadow-lg border border-brand-gold/10 overflow-hidden ring-1 ring-black/5">
                                 <div className="p-6 bg-brand-navy flex justify-between items-center text-white">
                                     <h3 className="font-serif text-xl">Precious Metal & Stone Value</h3>
@@ -303,11 +371,12 @@ export default function AdminDashboard() {
                                                                     <input
                                                                         key={`${purity}-${rate?.pricePer10g ?? 0}`}
                                                                         type="number"
-                                                                        className={`w-32 bg-gray-50 border border-gray-200 rounded px-2 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''
+                                                                        className={`w-32 rounded px-2 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal ${missingGoldSet.has(purity) ? 'bg-amber-50 border-2 border-amber-400' : 'bg-gray-50 border border-gray-200'} ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''
                                                                             }`}
                                                                         defaultValue={rate?.pricePer10g || 0}
                                                                         disabled={user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER'}
-                                                                        onBlur={(e) => updateGoldRate(purity, Number(e.target.value))}
+                                                                        onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                                                                        onBlur={(e) => updateGoldRate(purity, Number(e.target.value), rate?.pricePer10g || 0)}
                                                                     />
                                                                 </div>
                                                             </td>
@@ -356,7 +425,8 @@ export default function AdminDashboard() {
                                                         <tr key={clarity} className="group hover:bg-brand-cream/30 transition-colors">
                                                             <td className="px-6 py-4 font-bold text-brand-navy bg-white">{clarity}</td>
                                                             {allColors.map((color) => {
-                                                                const rate = diamondRates.find(r => r.clarity === clarity && r.color === color);
+                                                                const rate = diamondRates.find(r => (r.clarity || '').trim().toUpperCase() === clarity.trim().toUpperCase() && (r.color || 'EF').trim().toUpperCase() === color.trim().toUpperCase());
+                                                                const isMissingNeeded = missingDiamondMap.has(`${color.trim().toUpperCase()}_${clarity.trim().toUpperCase()}`);
                                                                 return (
                                                                     <td key={color} className="px-2 py-4 text-right bg-white min-w-[100px]">
                                                                         <div className="flex items-center justify-end gap-1 group-hover:scale-105 transition-transform">
@@ -364,10 +434,11 @@ export default function AdminDashboard() {
                                                                             <input
                                                                                 key={`${color}-${clarity}-${rate?.pricePerCarat ?? 0}`}
                                                                                 type="number"
-                                                                                className={`w-20 bg-gray-50 border border-gray-200 rounded px-1 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal text-xs ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                                                                className={`w-20 rounded px-1 py-1 text-right focus:border-brand-gold focus:ring-1 focus:ring-brand-gold outline-none transition-all font-mono font-bold text-brand-charcoal text-xs ${isMissingNeeded ? 'bg-amber-50 border-2 border-amber-400' : 'bg-gray-50 border border-gray-200'} ${(user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER') ? 'opacity-50 cursor-not-allowed' : ''}`}
                                                                                 defaultValue={rate?.pricePerCarat || 0}
                                                                                 disabled={user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && user?.role !== 'PRICE_MANAGER'}
-                                                                                onBlur={(e) => updateDiamondPrice(color, clarity, Number(e.target.value))}
+                                                                                onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                                                                                onBlur={(e) => updateDiamondPrice(color, clarity, Number(e.target.value), rate?.pricePerCarat || 0)}
                                                                             />
                                                                         </div>
                                                                     </td>

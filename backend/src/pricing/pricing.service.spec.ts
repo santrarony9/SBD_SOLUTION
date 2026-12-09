@@ -82,6 +82,24 @@ describe('PricingService', () => {
     expect(pricing!.finalPrice).toBeCloseTo((4633.2 + 2000 + 1300) * 1.03, 2);
   });
 
+  it('falls back to combined clarity grade like VS-SI for the same color when exact clarity rate is unset', async () => {
+    mockPrisma.diamondPrice.findMany.mockResolvedValue([
+      { color: 'GH', clarity: 'SI', pricePerCarat: 0, isActive: true },
+      { color: 'GH', clarity: 'VS-SI', pricePerCarat: 38000, isActive: true },
+    ]);
+
+    const pricing = await service.calculateProductPrice({
+      goldPurity: 9,
+      goldWeight: 1.07,
+      diamondCarat: 0.1,
+      diamondClarity: 'VS1',
+      diamondColor: 'GH',
+    });
+
+    expect(pricing!.diamondRate).toBe(38000);
+    expect(pricing!.components.diamondValue).toBeCloseTo(3800, 3);
+  });
+
   it('invalidates both in-memory rate cache and Redis product cache', async () => {
     await service.getLatestRates();
     await service.getLatestRates();

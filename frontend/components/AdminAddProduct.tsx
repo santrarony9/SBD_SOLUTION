@@ -98,10 +98,26 @@ export default function AdminAddProduct({ isOpen, onClose, onSuccess, initialDat
         if (!rates) return;
 
         const goldRate = rates.goldRates.find((r: any) => r.purity === parseInt(formData.goldPurity))?.pricePer10g || 0;
-        const targetColor = formData.diamondColor || 'EF';
-        const diamondRate = rates.diamondRates.find(
-            (r: any) => (r.color || 'EF') === targetColor && r.clarity === formData.diamondClarity
-        )?.pricePerCarat || 0;
+        const targetColor = (formData.diamondColor || 'EF').trim().toUpperCase();
+        const targetClarity = (formData.diamondClarity || '').trim().toUpperCase();
+        const clarityFallbacks = [targetClarity];
+        if (targetClarity.startsWith('VVS')) clarityFallbacks.push('VVS');
+        else if (targetClarity.startsWith('VS')) clarityFallbacks.push('VS', 'VS-SI', 'VSSI');
+        else if (targetClarity.startsWith('SI')) clarityFallbacks.push('SI', 'VS-SI', 'VSSI');
+
+        let diamondRate = 0;
+        for (const cl of clarityFallbacks) {
+            const match = rates.diamondRates.find(
+                (r: any) =>
+                    (r.color || 'EF').trim().toUpperCase() === targetColor &&
+                    (r.clarity || '').trim().toUpperCase() === cl &&
+                    r.pricePerCarat > 0
+            );
+            if (match) {
+                diamondRate = match.pricePerCarat;
+                break;
+            }
+        }
 
         const goldValue = (goldRate / 10) * (parseFloat(formData.goldWeight) || 0);
         const diamondValue = diamondRate * (parseFloat(formData.diamondCarat) || 0);

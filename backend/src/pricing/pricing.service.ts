@@ -63,12 +63,12 @@ export class PricingService {
     const goldRateMap = new Map<number, number>(
       goldRates.map((r) => [r.purity, r.pricePer10g]),
     );
-    const diamondRateMap = new Map<string, number>(
-      diamondRates.map((r) => [
-        `${r.color || 'EF'}_${r.clarity}`,
-        r.pricePerCarat,
-      ]),
-    );
+    const diamondRateMap = new Map<string, number>();
+    for (const r of diamondRates) {
+      const c = (r.color || 'EF').trim().toUpperCase();
+      const cl = (r.clarity || '').trim().toUpperCase();
+      diamondRateMap.set(`${c}_${cl}`, r.pricePerCarat);
+    }
 
     return {
       goldRates,
@@ -119,17 +119,50 @@ export class PricingService {
     }
   }
 
+  private resolveDiamondRate(
+    diamondRateMap: Map<string, number>,
+    rawColor?: string,
+    rawClarity?: string,
+  ): number {
+    const color = (rawColor || 'EF').trim().toUpperCase();
+    const clarity = (rawClarity || '').trim().toUpperCase();
+    if (!clarity) return 0;
+
+    const colorVariants = Array.from(
+      new Set([color, color.replace(/-/g, '')]),
+    );
+    const clarityFallbacks = [clarity];
+
+    if (clarity.startsWith('VVS')) {
+      clarityFallbacks.push('VVS');
+    } else if (clarity.startsWith('VS')) {
+      clarityFallbacks.push('VS', 'VS-SI', 'VSSI');
+    } else if (clarity.startsWith('SI')) {
+      clarityFallbacks.push('SI', 'VS-SI', 'VSSI');
+    }
+
+    for (const col of colorVariants) {
+      for (const cl of clarityFallbacks) {
+        const rate = diamondRateMap.get(`${col}_${cl}`);
+        if (rate && rate > 0) return rate;
+      }
+    }
+
+    return 0;
+  }
+
   computeProductPrice(product: any, rates: CachedRatesData) {
     if (!product) return null;
     try {
       const goldWeight = Number(product.goldWeight) || 0;
       const diamondCarat = Number(product.diamondCarat) || 0;
-      const diamondColor = product.diamondColor || 'EF';
 
       const goldPricePer10g = rates.goldRateMap.get(product.goldPurity) || 0;
-      const diamondPricePerCarat =
-        rates.diamondRateMap.get(`${diamondColor}_${product.diamondClarity}`) ||
-        0;
+      const diamondPricePerCarat = this.resolveDiamondRate(
+        rates.diamondRateMap,
+        product.diamondColor,
+        product.diamondClarity,
+      );
 
       // 1. Calculate Material Components
       const goldValue = (goldPricePer10g / 10) * goldWeight;
