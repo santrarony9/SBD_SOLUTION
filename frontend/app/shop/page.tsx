@@ -186,7 +186,7 @@ function ShopContent() {
         });
 
         return result;
-    }, [products, selectedCategories, selectedMetals, sortBy, searchParams]);
+    }, [products, selectedCategories, selectedMetals, selectedCollections, sortBy, searchParams]);
 
     return (
         <div className="min-h-screen bg-brand-cream/50 pb-20">

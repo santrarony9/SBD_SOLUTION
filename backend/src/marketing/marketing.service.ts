@@ -157,12 +157,13 @@ export class MarketingService {
         }));
       }
 
-      // 4. AI Selection
+      // 4. AI Selection (with deterministic fallback if AI fails)
       if (this.genAI) {
-        const model = this.genAI.getGenerativeModel({
-          model: 'gemini-2.5-flash',
-        });
-        const prompt = `
+        try {
+          const model = this.genAI.getGenerativeModel({
+            model: 'gemini-2.5-flash',
+          });
+          const prompt = `
                 Act as a luxury personal shopper.
                 User Profile:
                 - Recipient: ${answers.recipient}
@@ -180,26 +181,36 @@ export class MarketingService {
                 Return ONLY a valid JSON array of objects: [{ "id": "product_id", "matchReason": "..." }]
                 `;
 
-        const result = await model.generateContent(prompt);
-        const responseText = result.response
-          .text()
-          .replace(/```json/g, '')
-          .replace(/```/g, '')
-          .trim();
-        const recommendations = JSON.parse(responseText);
+          const result = await model.generateContent(prompt);
+          const responseText = result.response
+            .text()
+            .replace(/```json/g, '')
+            .replace(/```/g, '')
+            .trim();
+          const recommendations = JSON.parse(responseText);
 
-        return recommendations
-          .map((rec: any) => {
-            const product = candidates.find((c) => c.id === rec.id);
-            if (!product) return null;
+          const mapped = recommendations
+            .map((rec: any) => {
+              const product = candidates.find((c) => c.id === rec.id);
+              if (!product) return null;
 
-            return {
-              ...product,
-              imageUrl: product.images[0],
-              matchReason: rec.matchReason,
-            };
-          })
-          .filter(Boolean);
+              return {
+                ...product,
+                imageUrl: product.images[0],
+                matchReason: rec.matchReason,
+              };
+            })
+            .filter(Boolean);
+
+          if (mapped.length > 0) {
+            return mapped;
+          }
+        } catch (aiError) {
+          this.logger.warn(
+            'AI Gift Recommendation fallback triggered',
+            aiError,
+          );
+        }
       }
 
       return candidates.slice(0, 3).map((c) => ({
